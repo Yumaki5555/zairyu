@@ -436,6 +436,15 @@ def nav_html(active):
     return out
 
 
+# 全サイト共通メニュー（入口サイトの shared/site-nav.js）。読み込めないときは中のリンクがそのまま見える。印刷には出ない
+SITE_NAV = (
+    '<style>nihon-site-nav:not(:defined){display:block;min-height:45px;padding:0 16px;background:#f4f6f6;'
+    'border-bottom:1px solid #d5dcde;font:14px/44px system-ui,sans-serif}'
+    '@media print{nihon-site-nav{display:none!important}}</style>'
+    '<nihon-site-nav><a href="https://yumaki5555.github.io/">日本を知る。</a></nihon-site-nav>'
+    '<script src="https://yumaki5555.github.io/shared/site-nav.js" data-place="manual" async></script>')
+
+
 def page(title, crumbs, body, desc, css=(), js=(), active=None, src=None):
     """ページの外がわ（ヘッダー・メニュー・いまいる所・下の出典）。active：メニューのうち、このページが入るもの（NAV の鍵）。
     src：在留外国人統計ではない数のページ（不法残留・帰化・難民）の、下に書く出典の文"""
@@ -455,6 +464,7 @@ def page(title, crumbs, body, desc, css=(), js=(), active=None, src=None):
 <script>document.documentElement.className+=' js'</script>
 <link rel="stylesheet" href="assets/style.css?v={CSS_VER}">{"".join(f'<link rel="stylesheet" href="assets/{c}?v={CSS_VER}">' for c in css)}</head><body>
 <a class="skip" href="#main">本文へ移動</a>
+{SITE_NAV}
 <header class="top"><div class="in"><a class="home" href="index.html"><img class="logo" src="assets/favicon.svg?v={CSS_VER}" alt="" width="24" height="24">{esc(SITE_NAME)}</a>
 <button type="button" class="menu-btn" aria-expanded="false" aria-controls="site-menu"><span class="menu-ic" aria-hidden="true"></span><span class="mt">メニュー</span></button>
 <nav class="menu" id="site-menu" aria-label="サイトのメニュー">{nav}</nav></div></header>
@@ -515,6 +525,25 @@ def related(links, title="次に見る"):
     """ほかのページへの案内。links：[(リンク, 名前, 説明)]。行き先がわかる名前にする（「くわしくはこちら」は使わない）"""
     lis = "".join(f'<li><a href="{h}"><span>{esc(t)}<span class="rs">{esc(sub)}</span></span></a></li>' for h, t, sub in links)
     return f'<section class="card related" id="next"><h2>{esc(title)}</h2><ul>{lis}</ul></section>'
+
+
+# 政令市（区の合計のページ）の全国地方公共団体コード（総務省の一覧。区のページは区のコードを渡す）
+CITY_CODE = {"札幌市": "011002", "仙台市": "041009", "さいたま市": "111007", "千葉市": "121002", "横浜市": "141003", "川崎市": "141305",
+             "相模原市": "141500", "新潟市": "151009", "静岡市": "221007", "浜松市": "221309", "名古屋市": "231002", "京都市": "261009",
+             "大阪市": "271004", "堺市": "271403", "神戸市": "281000", "岡山市": "331007", "広島市": "341002", "北九州市": "401005",
+             "福岡市": "401307", "熊本市": "431001"}
+
+
+def ask_block(code, item):
+    """自治体の施策の問い合わせと、統計の出典・定義の確認先を分けて案内する。「声を届ける」へのリンクの戻り先は、押したときに共通メニューの部品が足す"""
+    def li(h, t, sub, hand=True):
+        data = f' data-nihon-handoff data-item="{esc(item)}"' if hand else ""
+        return f'<li><a href="{h}"{data}><span>{esc(t)}<span class="rs">{esc(sub)}</span></span></a></li>'
+    return ('<section class="card related" id="ask"><h2>問い合わせる・確かめる</h2><ul>'
+            + li(f"/todokeru/#/contacts?tab=area&amp;code={code}", "この地域の施策について問い合わせる", "自治体の問い合わせ先を探す（統計の数の確認先ではありません）")
+            + li("about.html", "統計の出典・定義を確かめる", "使っているデータと数え方の説明", False)
+            + li("/todokeru/#/contacts?tab=agency&amp;id=isa", "統計を作っている国の窓口", "出入国在留管理庁の問い合わせ先")
+            + "</ul></section>")
 
 
 def dash_link(**kw):
@@ -1277,7 +1306,7 @@ def pref_page(d, pref):
     body = f"""<h1>{pref}に住む外国人の数</h1>
 {meta_line(pref)}
 {kpis(now, s, f"47都道府県のうち {rank}番目に多い")}
-{jump([("trend", "移り変わり"), ("nat", "国籍・地域"), ("visa", "在留資格"), ("cross", "国籍ごとの在留資格"), ("map", "市区町村の地図"), ("munis", "市区町村の一覧"), ("by-nat", "国籍・地域から見た市区町村")])}
+{jump([("trend", "移り変わり"), ("nat", "国籍・地域"), ("visa", "在留資格"), ("cross", "国籍ごとの在留資格"), ("map", "市区町村の地図"), ("munis", "市区町村の一覧"), ("by-nat", "国籍・地域から見た市区町村"), ("ask", "問い合わせる")])}
 <section class="card" id="trend"><h2>{pref}の在留外国人の数の移り変わり</h2>{line_chart(s, f"{pref}の在留外国人の数の移り変わり", pref)}</section>
 <div class="cols">
 <section class="card" id="nat"><h2>国籍・地域の内わけ</h2><p class="cardmeta">対象：{pref}　集計時点：{when_label(LATEST)}</p>{breakdown(f"{pref}の国籍・地域の内わけ", ni, now, "国籍・地域", pref, "nat")}</section>
@@ -1288,7 +1317,7 @@ def pref_page(d, pref):
 <section class="card" id="munis"><h2>{pref}の市区町村の一覧</h2><p class="cardmeta">集計時点：{when_label(LATEST)}。順位は人数の多い順。名前を押すと、その市区町村のページへ進みます。</p>
 {tbl(mhead, rows, sorts_for(2, 3, 4, 1), "市区町村の名前で探す", "", 20, "muni-list")}</section>
 <section class="card" id="by-nat"><h2>国籍・地域から見た市区町村</h2><p class="cardmeta">集計時点：{when_label(LATEST)}　国籍・地域を選ぶと、その人の多い市区町村の順になります。</p>{pick_by_nat(["総数"] + top_nats, prow)}</section>
-{related([(dash_link(v="area", pref=pref), f"{pref}をダッシュボードで詳しく見る", "人口に占める割合・5年・10年の増減・移り変わり"),
+{ask_block(str(PREFS.index(pref) + 1).zfill(2), f"{pref}の在留外国人")}{related([(dash_link(v="area", pref=pref), f"{pref}をダッシュボードで詳しく見る", "人口に占める割合・5年・10年の増減・移り変わり"),
           (dash_link(v="rank", rt="muni", pref=pref, rm="rate5"), f"{pref}の市区町村を増え方で並べる", "ダッシュボードのランキング（5年間の増加率など）"),
           (href(nat_file(first_nat)) if first_nat else "nat-index.html", f"{first_nat}の人のページ" if first_nat else "国籍から探す", f"{pref}でいちばん多い国籍・地域" if first_nat else "国籍・地域の一覧"),
           ("area-index.html", "ほかの都道府県・市区町村を探す", "地域から探す（名前で探す・日本地図）")])}
@@ -1301,7 +1330,7 @@ def muni_body(d, title, pref, s, ni, vi, xd, rank_text, extra="", links=(), key=
     now = s.get(LATEST, 0)
     hidden = any(n == HIDDEN_LABEL for n, _, _ in ni)
     parts = [("trend", "移り変わり"), ("nat", "国籍・地域"), ("visa", "在留資格")] + ([] if hidden else [("cross", "国籍ごとの在留資格")]) + \
-        ([("wards", "区の一覧")] if extra else []) + [("next", "次に見る")]
+        ([("wards", "区の一覧")] if extra else []) + [("ask", "問い合わせる"), ("next", "次に見る")]
     return f"""<h1>{esc(title)}に住む外国人の数</h1>
 {meta_line(title)}
 {kpis(now, s, rank_text)}
@@ -1314,7 +1343,7 @@ def muni_body(d, title, pref, s, ni, vi, xd, rank_text, extra="", links=(), key=
 <section class="card" id="visa"><h2>在留資格の内わけ</h2><p class="cardmeta">対象：{esc(title)}　集計時点：{when_label(LATEST)}</p>{breakdown(f"{title}の在留資格の内わけ", vi, now, "在留資格", title, "visa")}</section>
 </div>
 {"" if hidden else f"<section class='card' id='cross'><h2>国籍・地域ごとの主な在留資格</h2><p class='cardmeta'>対象：{esc(title)}の人数の多い6の国籍・地域　集計時点：{when_label(LATEST)}</p>{cross_table(ni, xd, 6, title, xm=xm_link(pref, key))}</section>"}
-{extra}{related(links)}{NOTES}"""
+{extra}{ask_block(CITY_CODE[key[5:]] if key.startswith("city:") else key, f"{title}の在留外国人")}{related(links)}{NOTES}"""
 
 
 def muni_links(d, pref, title, key, ni, city=None):
