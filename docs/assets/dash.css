@@ -284,3 +284,14 @@ ul.frank li.kid .v { font-size: 16px; }
   .nkpis, .nkpis.n3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .nkpis .fbox > b { font-size: 22px; }
 }
+/* 在留資格の内訳：仕事のための在留資格とそれ以外 */
+ul.wkgrp { list-style: none; margin: 0; padding: 0; }
+ul.wkgrp li { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+ul.wkgrp li:last-child { border-bottom: 0; }
+ul.wkgrp p { margin: 0; }
+ul.wkgrp .wkh { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+ul.wkgrp .wkh b { flex: 1 1 auto; }
+ul.wkgrp .wkh .v { font-variant-numeric: tabular-nums; white-space: nowrap; }
+ul.wkgrp .wkh .p { width: 56px; text-align: right; color: var(--sub); font-size: 14px; font-variant-numeric: tabular-nums; }
+ul.wkgrp .wkn { margin: 2px 0 0 22px; font-size: 14px; color: var(--sub); }
+ul.wkgrp .wkm { margin: 4px 0 0 22px; font-size: 14px; line-height: 1.7; }

@@ -1094,6 +1094,7 @@
         current.chart = { kind: 'pie', parts: parts, total: total, area: a.name, when: when, dim: dim, items: b.items.slice(0, 10) };
         c.appendChild(toolBar());
         var out = el('div'); out.appendChild(c);
+        if (dim === 'visa') { out.appendChild(workCard(a, b.items, total, when, who)); }
         var onlyTK = S.visa.length === 1 && S.visa[0] === TK; // 特定活動だけを選んだときは、ほかの在留資格の線の代わりに、特定活動の在留目的・国籍・地域の線
         var more = dim === 'nat' ? [breakLines(a, dim, b.items, alive), stackChart(a, alive)] :
           [S.visa.indexOf(TK) >= 0 ? tokuteiCard(a, alive) : null, onlyTK ? tokuteiLines(a, alive) : breakLines(a, dim, b.items, alive)];
@@ -1104,6 +1105,55 @@
         });
       });
     };
+  }
+  // 在留資格の内訳：仕事のための在留資格とそれ以外（出入国在留管理庁の在留資格一覧表の4つの分け方。古い名前も入れる。
+  // 特別永住者は一覧表にないが、身分による資格に入れる）。[名前, 説明, 在留資格]
+  var WORK_GROUPS = [
+    ['仕事のための資格', '決められた仕事をするための在留資格です。', ['教授', '芸術', '宗教', '報道', '高度専門職', '経営・管理', '投資・経営', '法律・会計業務', '医療', '研究', '教育',
+      '技術・人文知識・国際業務', '技術', '人文知識・国際業務', '企業内転勤', '介護', '興行', '技能', '特定技能', '技能実習', '育成就労']],
+    ['身分による資格', '永住者や日本人の配偶者などです。仕事の種類に制限なく働けます。', ['永住者', '特別永住者', '日本人の配偶者等', '永住者の配偶者等', '定住者']],
+    ['特定活動', '一人ひとりに決められた活動によって、働ける人も働けない人もいます。', ['特定活動']],
+    ['仕事のためではない資格', '留学・家族滞在の人は、許可を受ければ週28時間まで働けます。', ['留学', '就学', '家族滞在', '文化活動', '研修', '短期滞在']]
+  ];
+  function workCard(a, items, total, when, who) {
+    var title = a.name + 'の' + who + '：仕事のための在留資格とそれ以外（' + wl(when) + '）';
+    var c = card(title, null, srcNote(when)), known = [].concat.apply([], WORK_GROUPS.map(function (g) { return g[2]; }));
+    var groups = WORK_GROUPS.map(function (g, i) {
+      var mem = items.filter(function (x) { return g[2].indexOf(x[0]) >= 0; });
+      return { name: g[0], note: g[1], cls: String(i + 1), mem: mem, v: mem.reduce(function (s, x) { return s + x[1]; }, 0) };
+    });
+    var restMem = items.filter(function (x) { return known.indexOf(x[0]) < 0; });
+    var rest = total - groups.reduce(function (s, g) { return s + g.v; }, 0);
+    if (rest > 0) { // 「その他」など、4つのどれにも入らないもの（と、合計と在留資格ごとの数の差）
+      groups.push({ name: '4つ以外', cls: 'o', mem: restMem, v: rest,
+        note: restMem.length ? '「' + restMem.map(function (x) { return x[0]; }).join('」「') + '」は、4つのどれにも入れていません。' : '合計と、在留資格ごとの数を足したものの差です。' });
+    }
+    var pct = function (v) { return (v / total * 100).toFixed(1) + '%'; };
+    c.appendChild(el('p', 'dhelp', '在留資格を、出入国在留管理庁の分け方にそろえて4つに分けました。「仕事のための資格」以外の人も、働いていることがあります（それぞれの説明を見てください）。'));
+    var grid = el('div', 'cols');
+    var pc = el('section', 'dsub'); pc.appendChild(el('h3', null, '円グラフ'));
+    var parts = groups.filter(function (g) { return g.v > 0; }).map(function (g) { return { name: g.name, v: g.v, cls: g.cls }; });
+    pc.appendChild(pieChart(parts, total, title));
+    var gc = el('section', 'dsub'); gc.appendChild(el('h3', null, 'それぞれに入る在留資格（人）'));
+    var ul = el('ul', 'wkgrp');
+    groups.forEach(function (g) {
+      var li = el('li');
+      li.innerHTML = '<p class="wkh"><span class="sw sw-' + g.cls + '"></span><b>' + esc(g.name) + '</b><span class="v">' + fmt(g.v) + '人</span><span class="p">' + pct(g.v) + '</span></p>' +
+        '<p class="wkn">' + esc(g.note) + '</p>' +
+        (g.mem.length ? '<p class="wkm">' + g.mem.map(function (x) { return esc(K.vs(x[0])) + ' ' + fmt(x[1]); }).join('、') + '</p>' : '');
+      ul.appendChild(li);
+    });
+    gc.appendChild(ul);
+    grid.appendChild(pc); grid.appendChild(gc); c.appendChild(grid);
+    var rows = [];
+    groups.forEach(function (g) {
+      rows.push([g.name, '（合計）', g.v, (g.v / total * 100).toFixed(2), wl(when)]);
+      g.mem.forEach(function (x) { rows.push([g.name, x[0], x[1], (x[1] / total * 100).toFixed(2), wl(when)]); });
+    });
+    c.appendChild(toolBar({ title: title, head: ['区分', '在留資格', '人数', '割合（%）', '統計時点'], rows: rows,
+      chart: { kind: 'pie', parts: parts, total: total, area: a.name, when: when, dim: 'work' },
+      autoTitle: a.name + '｜' + who + 'の在留資格（仕事のための資格とそれ以外）' }));
+    return c;
   }
   // 国籍の構成・在留資格の内訳：選んだ国籍・地域（在留資格）の1年ごと（12月末）の人数、または1年間の増減の折れ線。
   // 選ぶのは上の「国籍・地域」「在留資格」と同じ（S.nat・S.visa）。ここでは、その時点に多い20の名前のボタンで選べる（7つまで）。選んでいないときは多い3つ
