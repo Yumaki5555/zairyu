@@ -43,7 +43,12 @@ DATA = os.path.join(BASE, "データ")
 OUT = os.path.join(BASE, "site")
 SITE_NAME = "数でみる在留外国人"
 REPO_URL = "https://github.com/Yumaki5555/zairyu"  # ページ・表・作り方を公開している所
-LATEST, YEAR_AGO, TEN_AGO = "2025-12", "2024-12", "2015-12"
+# いちばん新しい時点は、データ/市区町村_国籍_在留資格/ にある時点のいちばん新しいもの（make_data.py で新しい確定統計を取り込むと自動で変わる）。
+# 1年前・10年前は同じ月（6月末なら6月末）で比べる
+LATEST = max(f[:7] for f in os.listdir(os.path.join(DATA, "市区町村_国籍_在留資格")) if re.fullmatch(r"\d{4}-\d{2}\.csv", f))
+YEAR_AGO, TEN_AGO = f"{int(LATEST[:4]) - 1}{LATEST[4:]}", f"{int(LATEST[:4]) - 10}{LATEST[4:]}"
+# 半期速報が確定統計より新しいか（同じ時点なら「もっと新しい数は速報に」とは書かない）
+SK_NEWER = pd.read_csv(os.path.join(DATA, "半期速報", "半期速報.csv"), usecols=["発表の時点"])["発表の時点"].max() > LATEST
 PREFS = ("北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 "
          "山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 "
          "香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県").split()
@@ -450,7 +455,7 @@ def page(title, crumbs, body, desc, css=(), js=(), active=None, src=None):
     src：在留外国人統計ではない数のページ（不法残留・帰化・難民）の、下に書く出典の文"""
     foot = (f"出典：{src}。数は国の発表のまま示しています。良い・悪いの判断はしていません。" if src else
             "出典：出入国在留管理庁「在留外国人統計（旧登録外国人統計）」（政府統計の総合窓口 e-Stat）を加工して作成。地図：国土地理院「地球地図日本」・Natural Earth（世界地図）を加工して作成。\n"
-            f'数は国の発表のまま示しています。良い・悪いの判断はしていません。データは{when_label(LATEST)}まで（それより新しい数は<a href="sokuho.html">半期速報</a>）。')
+            f'数は国の発表のまま示しています。良い・悪いの判断はしていません。データは{when_label(LATEST)}まで（' + ('それより新しい数は' if SK_NEWER else '法務省の速報は') + '<a href="sokuho.html">半期速報</a>）。')
     nav = nav_html(active)
     fnav = "".join(f'<a href="{it[1]}">{it[2]}</a>' for k, h, t in NAV for it in (h if isinstance(h, tuple) else ((k, h, t),)))  # 下のメニューは「ほかの統計」「もっと知る」の中も並べる
     crumb = ""
@@ -842,7 +847,7 @@ def japan_head(d, s):
     sk = pd.read_csv(os.path.join(DATA, "半期速報", "半期速報.csv"))
     sk = sk[(sk["表"] == "国籍・地域") & (sk["名前"] == "総数") & (sk["状態"] == "速報")].sort_values("時点").iloc[-1]
     if sk["時点"] <= LATEST:
-        return (meta_line("日本全体", '<span>もっと新しい数（速報）：<a href="sokuho.html">半期速報</a></span>') + kpis(s[LATEST], s, "日本全体"),
+        return (meta_line("日本全体", '<span>法務省の速報：<a href="sokuho.html">半期速報</a></span>') + kpis(s[LATEST], s, "日本全体"),
                 LATEST, s[LATEST], False)
     sw, sv = sk["時点"], int(sk["人数"])
     html = (f'<p class="meta"><span>対象：<b>日本全体</b></span><span>集計時点：<b>{when_label(sw)}</b>（速報）</span>'
@@ -2198,6 +2203,7 @@ def tokutei_sanpun(lw, now, year, groups, ch, gid, sw, sv, top_nat, notes_url):
     groups：[(名前, 人数, 告示の号, 説明, 国の表の名前)]（多い順）、ch：[(名前, 1年前, いま, 増減)]、gid：名前 → 下の説明の id、
     sw・sv：速報の時点と人数、top_nat(国の表の名前)：(いちばん多い国籍・地域, 割合%)"""
     yw, swl = when_label(YEAR_AGO), when_label(sw)
+    skn = sw > LATEST  # 速報が確定した統計より新しいときだけ、速報の棒と説明を出す（同じ時点なら確定した統計だけ）
 
     def step(n, title, ans, fig, point, more="", cls=""):
         return (f'<article class="sp-s{cls}" id="sanpun-{n}" aria-labelledby="sanpun-{n}-h"><div class="sp-hd"><span class="sp-no" aria-hidden="true">STEP<b>{n}</b></span>'
@@ -2309,7 +2315,7 @@ def tokutei_sanpun(lw, now, year, groups, ch, gid, sw, sv, top_nat, notes_url):
               '<p class="sp-cta"><a class="sp-btn" href="#other">「その他」の具体例を詳しく見る ↓</a></p>', cls=" o")
 
     # STEP 5：増えているか（確定2つと速報1つの棒。区分ごとの増え方は確定した統計で）
-    vals = [(yw, year, ""), (lw, now, ""), (swl, sv, " q")]
+    vals = [(yw, year, ""), (lw, now, "")] + ([(swl, sv, " q")] if skn else [])
     top_v = max(v for _, v, _ in vals)
     cols = "".join(f'<div><span class="v">{num(v)}<small>人</small></span><span class="bar{q}" style="height:{v / top_v * 100:.1f}%"></span></div>' for _, v, q in vals)
     labs = "".join(f"<span>{esc(w)}{'<small>速報</small>' if q else ''}</span>" for w, _, q in vals)
@@ -2321,13 +2327,16 @@ def tokutei_sanpun(lw, now, year, groups, ch, gid, sw, sv, top_nat, notes_url):
         return TK_SP_WHO.get(name, "") + (f"<small>いちばん多い国籍・地域：{esc(nat)}（{share:.1f}%）</small>" if nat else "")
     incs = "".join(f'<li><span class="nm">{esc(n)}</span><b>{signed(dd)}<small>人</small></b><span class="ds">{who(n)}</span></li>' for n, _, _, dd in inc)
     fig5 = (f'<p class="sp-up">1年で<b>{signed(now - year)}</b>人（{pct_signed(now - year, year)}）</p>'
-            f'<div class="sp-col" role="img" aria-label="特定活動の人数：{yw} {num(year)}人、{lw} {num(now)}人、{swl}（速報） {num(sv)}人">{cols}</div>'
+            f'<div class="sp-col" role="img" aria-label="特定活動の人数：{yw} {num(year)}人、{lw} {num(now)}人'
+            + (f'、{swl}（速報） {num(sv)}人' if skn else '') + f'">{cols}</div>'
             f'<div class="sp-colx" aria-hidden="true">{labs}</div>'
-            f'<p class="sp-cap">斜めの線の棒は、法務省の速報（{swl}）です。速報の数は、あとで出る確定した統計と少し違うことがあります。</p>'
-            f'<h4 class="sp-sub">1年で増えた主な区分（{yw}→{lw}）</h4><ul class="sp-inc">{incs}</ul>'
+            + (f'<p class="sp-cap">斜めの線の棒は、法務省の速報（{swl}）です。速報の数は、あとで出る確定した統計と少し違うことがあります。</p>' if skn else '')
+            + f'<h4 class="sp-sub">1年で増えた主な区分（{yw}→{lw}）</h4><ul class="sp-inc">{incs}</ul>'
             '<ul class="sp-notes">'
-            f'<li>{swl}の速報には、在留目的ごとの数がありません。区分ごとの増え方は、確定した統計（{yw}と{lw}）で比べています。</li>'
-            '<li>もっと長い移り変わりには、統計の数え方や区分の変わり目があるため、増えた・減った理由を一つに決めることはできません。</li></ul>')
+            + (f'<li>{swl}の速報には、在留目的ごとの数がありません。区分ごとの増え方は、確定した統計（{yw}と{lw}）で比べています。</li>' if skn else '')
+            + '<li>もっと長い移り変わりには、統計の数え方や区分の変わり目があるため、増えた・減った理由を一つに決めることはできません。</li></ul>')
+    if now <= year:  # STEP 5 の文は増えたときの書き方。減ったときに間違った文を出さないよう、止めて書き直してもらう
+        sys.exit("特定活動が1年前より増えていません。「3分でわかる」STEP 5 の文（増えました・それぞれ増えています）を見直してください")
     s5 = step(5, "特定活動は増えているの？", f"{yw}から{lw}の1年で、{(now - year) / year * 100:.1f}%増えました。<em>増えた理由は、区分ごとに違います。</em>", fig5,
               "「外国人が増えた」とひとまとめにはできません。<b>事情の違う人たち</b>（本国の情勢・仕事の準備・難民の申請など）が、それぞれ増えています。",
               more("history", "1990年からの移り変わりを見る"))
@@ -2341,7 +2350,7 @@ def tokutei_sanpun(lw, now, year, groups, ch, gid, sw, sv, top_nat, notes_url):
     steps = "".join(f'<a href="#sanpun-{i}"{c}><b>{i}</b>{t}</a>' for i, (t, c) in
                     enumerate((("何？", ""), ("どんな人？", ""), ("働ける？", ""), ("「その他」とは", ' class="o"'), ("増えてる？", "")), 1))
     return (f'<section class="sp" id="sanpun" aria-labelledby="sanpun-h"><div class="sp-band"><span class="sp-k">3分でわかる</span>'
-            f'<h2 id="sanpun-h">特定活動を、5つのステップで</h2><p>数は{TK_ORG}（確定した統計）で、主に{lw}の数です。STEP 5 の{swl}だけ法務省の速報です。</p></div>'
+            f'<h2 id="sanpun-h">特定活動を、5つのステップで</h2><p>数は{TK_ORG}（確定した統計）で、主に{lw}の数です。' + (f'STEP 5 の{swl}だけ法務省の速報です。' if skn else '') + '</p></div>'
             f'<nav class="sp-steps" aria-label="5つのステップ">{steps}</nav>{s1}{s2}{s3}{s4}{s5}{nav}</section>')
 
 
@@ -2360,6 +2369,7 @@ def tokutei_page(d):
     sk = pd.read_csv(os.path.join(DATA, "半期速報", "半期速報.csv"))
     sk = sk[(sk["表"] == "在留資格") & (sk["名前"] == "特定活動") & (sk["状態"] == "速報")].sort_values("時点").iloc[-1]
     sw, sv = sk["時点"], int(sk["人数"])
+    skn = sw > LATEST  # 速報が確定した統計より新しいときだけ速報を出す（同じ時点なら確定した統計だけ）
 
     def gsum(w, names):  # まとまりの人数。その時点の表にどの名前もなければ None（0人とは分ける）
         have = [P[w][n] for n in names if n in P[w]]
@@ -2376,9 +2386,10 @@ def tokutei_page(d):
           f'<div class="lab">在留外国人の{now / d.japan[LATEST] * 100:.1f}%</div></div>'
           f'<div class="kpi"><div class="lab">1年前（{when_label(YEAR_AGO)}）から</div><div class="mid">{signed(now - year)}人</div>'
           f'<div class="lab">増減の割合 {pct_signed(now - year, year)}（{num(year)}人から）</div></div>'
-          f'<div class="kpi"><div class="lab">{when_label(sw)}（速報）</div><div class="mid">{num(sv)}人</div>'
-          f'<div class="lab">法務省の<a href="sokuho.html">半期速報</a>（{ymd_text(sk["公表日"])}公表）</div></div></div>')
-    # 1年間の増減（2024年12月末と2025年12月末は同じ形の表なので、まとまりごとに比べられる）
+          + (f'<div class="kpi"><div class="lab">{when_label(sw)}（速報）</div><div class="mid">{num(sv)}人</div>'
+             f'<div class="lab">法務省の<a href="sokuho.html">半期速報</a>（{ymd_text(sk["公表日"])}公表）</div></div>' if skn else '')
+          + '</div>')
+    # 1年間の増減（1年前と今は同じ形の表なので、まとまりごとに比べられる。1年前の表にない区分は「（表になし）」）
     ch = []
     for name, v, _, _, names in groups:
         b = gsum(YEAR_AGO, names)
@@ -2476,6 +2487,8 @@ def tokutei_page(d):
                  "・".join(f'<a href="{u}">{esc(s)}</a>' for s, u in src) + "</span></td></tr>" for t, x, src in TK_EVENTS)
     up = '<p class="kup"><a href="#toc">↑ 上に戻る（目次）</a></p>'
     sanpun = tokutei_sanpun(lw, now, year, groups, ch, gid, sw, sv, top_nat, notes_url)
+    sk_meta = f'<span>速報：<b>{when_label(sw)}</b></span>' if skn else ""
+    sk_line = f"\n{when_label(sw)}の速報では{num(sv)}人です。" if skn else ""
     body = f"""<h1>在留資格「特定活動」とは</h1>
 <nav class="gates" aria-label="このページの読み方">
 <a class="gate gate-g" href="#sanpun">{sp_icon("clock", "g")}<span class="gt"><small>はじめての人に</small><b>3分でわかる</b><span class="gd">5つの図で、制度の全体をつかむ</span></span><span class="ga" aria-hidden="true">↓</span></a>
@@ -2486,15 +2499,14 @@ def tokutei_page(d):
 <p class="lead">「特定活動」は、ほかの在留資格に当てはまらない活動を、法務大臣が一人ひとりについて決めて（指定して）認める在留資格です。
 ワーキング・ホリデー、外交官などの家事使用人、経済連携協定（EPA）の看護師・介護福祉士の候補者、難民認定を申請している人など、中身はさまざまです。
 このページでは、どんな資格か・いつできたか・どんな人が何人いるかを、法務省（出入国在留管理庁）の資料と統計からまとめました。</p>
-<p class="meta"><span>対象：<b>日本全体</b></span><span>集計時点：<b>{lw}</b>（確定した統計）</span><span>速報：<b>{when_label(sw)}</b></span></p>
+<p class="meta"><span>対象：<b>日本全体</b></span><span>集計時点：<b>{lw}</b>（確定した統計）</span>{sk_meta}</p>
 {jump([("now", "① いま何人？"), ("what", "② どんな資格？"), ("history", "③ いつできた？移り変わり"), ("who", "④ どんな人が？（目的別）"),
        ("other", "④の中の「その他」には何が？"), ("entry", "⑤ 新しく来た人"), ("nat", "⑥ 国籍・地域"), ("events", "⑦ 主な出来事"), ("notes", "⑧ 出典と注意"),
        ("sanpun", "↑ 3分でわかる")], nid="toc")}
 <section class="card" id="now"><h2>いま何人？</h2>
 {kp}
 <p>在留資格「特定活動」の人は、{lw}に{num(now)}人でした。2012年からの在留外国人統計で比べると、{when_label(first_w)}（{num(T[first_w])}人）の約{now / T[first_w]:.1f}倍、
-{when_label(peak_w)}（{num(T[peak_w])}人）のあといちばん少なくなった{when_label(low_w)}（{num(T[low_w])}人）の約{now / T[low_w]:.1f}倍です。
-{when_label(sw)}の速報では{num(sv)}人です。</p>
+{when_label(peak_w)}（{num(T[peak_w])}人）のあといちばん少なくなった{when_label(low_w)}（{num(T[low_w])}人）の約{now / T[low_w]:.1f}倍です。{sk_line}</p>
 <h3>1年間（{when_label(YEAR_AGO)}→{lw}）で、どの目的が増えた？</h3>
 <p>増えたのは、主に{ch_up}です。</p>
 <p class="note">国の表の在留目的ごとに比べたものです（本人と配偶者・子などはまとめています）。「—」はその時点の表にない区分です。</p>
@@ -2601,7 +2613,7 @@ def tokutei_page(d):
 新しく来た人の表も、入国目的の合計＝特定活動の合計 になっているかを確かめています（make_tokutei.py）。</li>
 <li>表（1行に1つの数の CSV）は GitHub の「データ/特定活動/」にあります：<a href="{REPO_URL}">{REPO_URL}</a></li>
 </ul></details>{up}</section>
-{related([("visa-index.html", "在留資格から探す", "ほかの在留資格の人数と割合"), ("sokuho.html", "法務省・半期速報", "確定統計より新しい在留資格別の数"),
+{related([("visa-index.html", "在留資格から探す", "ほかの在留資格の人数と割合"), ("sokuho.html", "法務省・半期速報", "確定統計より先に出る在留資格別の数"),
           ("teiju.html", "在留資格「定住者」とは", "日系3世・難民と認定された人など。国の表の「その他」の中身も"),
           ("nanmin.html", "難民の認定と保護の数", "難民認定の申請・認定、人道配慮などの数"),
           ("nanmin-seido.html", "難民の申請と、手続き中のくらし", "手続き中の「特定活動」で働けるか、住民票・健康保険・税金などの決まり"),
@@ -2712,6 +2724,7 @@ def teiju_sanpun(lw, now, first_w, P, gid, sw, sv):
     P：時点 → {国の表の区分: 人数}（「総数」は定住者の合計）、gid：国の表の区分 → 下の「それぞれの中身」の行の id、sw・sv：速報の時点と人数。
     くわしい条件・例外・推測の話は詳しい側（#other など）に書き、ここでは図・数・短い文にする"""
     fw, swl = when_label(first_w), when_label(sw)
+    skn = sw > LATEST  # 速報が確定した統計より新しいときだけ、速報の数を分けて書く
 
     def pc(v, tot=now):
         return f"{v / tot * 100:.1f}%"
@@ -2791,7 +2804,7 @@ def teiju_sanpun(lw, now, first_w, P, gid, sw, sv):
             f'<ol class="tj-leg">{leg}</ol>'
             '<p class="sp-cap">棒の長さは割合と同じです。区分を押すと、その説明に移ります（「その他」は次の STEP 4 へ）。</p>'
             f'<p class="gsrc">時点：{lw}（確定した統計）／割合の分母：定住者の合計 {num(now)}人／出典：{TK_ORG}の「国籍・地域別 在留目的別 在留外国人」の表</p>'
-            f'<div class="tj-sk"><b>{swl}の速報</b><span>定住者の合計は<b>{num(sv)}</b>人です。速報には区分ごとの数がないので、上の図（{lw}）には入れていません。</span></div>')
+            + (f'<div class="tj-sk"><b>{swl}の速報</b><span>定住者の合計は<b>{num(sv)}</b>人です。速報には区分ごとの数がないので、上の図（{lw}）には入れていません。</span></div>' if skn else ''))
     s3 = step(3, "何人いて、どんな内訳？",
               f"{lw}は<em>{num(now)}人</em>。国の表の4つの区分で、<em>いちばん多いのは「{esc(big['name'])}」</em>（{pc(big['v'])}）です。", fig3,
               "「その他」は、日系3世・配偶者・未成年未婚の実子のどれにも入らない人をまとめた欄です。その中身は、次の STEP 4 で説明します。",
@@ -2847,7 +2860,7 @@ def teiju_sanpun(lw, now, first_w, P, gid, sw, sv):
             '<p class="sp-cap">0の線より右は増えた人数、左は減った人数です（棒の長さは人数に比例）。</p>'
             f'<p class="sp-cap">ほかの3区分の内わけ：{brk}</p>'
             f'<p class="gsrc">時点：{fw}と{lw}（確定した統計）／単位：人（{yrs}年間の増減）／出典：{TK_ORG}の「国籍・地域別 在留目的別 在留外国人」の表。'
-            f'{swl}の速報（{num(sv)}人）は合計だけなので、ここでは比べていません</p>')
+            + (f'{swl}の速報（{num(sv)}人）は合計だけなので、ここでは比べていません' if skn else '') + '</p>')
     s5 = step(5, "定住者はどう変わった？",
               f"{fw}から{lw}の{yrs}年間で、定住者全体は<em>{signed(d_all)}人</em>。"
               + (f"<em>「その他」の増加（{signed(d_oth)}人）が、全体の増加を上回りました。</em>" if over else f"そのうち「その他」は<em>{signed(d_oth)}人</em>でした。"), fig5,
@@ -2872,7 +2885,7 @@ def teiju_sanpun(lw, now, first_w, P, gid, sw, sv):
                + "".join(f'<li class="{c}"><span class="ic">{ic}</span><span class="tx"><b><span class="no">{"①②③"[i]}</span>{t}</b><span>{x}</span></span></li>'
                          for i, (c, ic, t, x) in enumerate(sums)) + "</ol></section>")
 
-    nexts = [("now", "現在の人数と速報", "確定した統計と速報の数・区分ごとの移り変わり"), ("what", "制度と告示", "どんな資格？告示の号と国の表の区分"),
+    nexts = [("now", "現在の人数と速報", "確定した統計と速報の数・区分ごとの移り変わり") if skn else ("now", "現在の人数", "確定した統計の数・区分ごとの移り変わり"), ("what", "制度と告示", "どんな資格？告示の号と国の表の区分"),
              ("history", "人数の推移", "1990年からの移り変わり"), ("who", "国の4区分", "区分ごとの人数・説明・多い国籍"),
              ("other", "「その他」の詳しい説明", "告示にある人・ない人の例と出典"), ("entry", "新しく入国した人", "1年間に外国から来た人の区分ごとの数"),
              ("nat", "国籍・地域別", "どの国籍・地域の人が多い？"), ("events", "主な出来事", "法律・告示・取扱いの変わり目（1989年から）"),
@@ -2883,7 +2896,7 @@ def teiju_sanpun(lw, now, first_w, P, gid, sw, sv):
                      enumerate((("定住者って何？", ""), ("どんな人？", ""), ("何人？", ""), ("「その他」とは", ' class="o"'), ("どう変わった？", "")), 1))
              + '<a href="#sanpun-sum"><b aria-hidden="true">✓</b>まとめ</a>')
     return (f'<section class="sp" id="sanpun" aria-labelledby="sanpun-h"><div class="sp-band"><span class="sp-k">3分でわかる</span>'
-            f'<h2 id="sanpun-h">定住者を、5つのステップで</h2><p>数は{TK_ORG}（確定した統計）の{lw}の数です。{swl}の速報は、合計の数だけを分けて書いています。</p></div>'
+            f'<h2 id="sanpun-h">定住者を、5つのステップで</h2><p>数は{TK_ORG}（確定した統計）の{lw}の数です。' + (f'{swl}の速報は、合計の数だけを分けて書いています。' if skn else '') + '</p></div>'
             f'<nav class="sp-steps" aria-label="5つのステップとまとめ">{steps}</nav>{s1}{s2}{s3}{s4}{s5}{summary}{nav}</section>')
 
 
@@ -2908,6 +2921,7 @@ def teiju_page(d):
     sk = pd.read_csv(os.path.join(DATA, "半期速報", "半期速報.csv"))
     sk = sk[(sk["表"] == "在留資格") & (sk["名前"] == "定住者") & (sk["状態"] == "速報")].sort_values("時点").iloc[-1]
     sw, sv = sk["時点"], int(sk["人数"])
+    skn = sw > LATEST  # 速報が確定した統計より新しいときだけ速報を出す（同じ時点なら確定した統計だけ）
     if sum(P[LATEST][g[1]] for g in TJ_GROUPS) != now:
         sys.exit("定住者の在留目的のまとまり（TJ_GROUPS）の合計が総数と合いません。国の表に新しい在留目的がないか見てください")
     lw = when_label(LATEST)
@@ -2926,11 +2940,16 @@ def teiju_page(d):
           f'<div class="lab">在留外国人の{now / d.japan[LATEST] * 100:.1f}%</div></div>'
           f'<div class="kpi"><div class="lab">1年前（{when_label(YEAR_AGO)}）から</div><div class="mid">{signed(now - year)}人</div>'
           f'<div class="lab">増減の割合 {pct_signed(now - year, year)}（{num(year)}人から）</div></div>'
-          f'<div class="kpi"><div class="lab">{when_label(sw)}（速報）</div><div class="mid">{num(sv)}人</div>'
-          f'<div class="lab">法務省の<a href="sokuho.html">半期速報</a>（{ymd_text(sk["公表日"])}公表）。合計だけで、区分ごとの数はありません</div></div></div>')
+          + (f'<div class="kpi"><div class="lab">{when_label(sw)}（速報）</div><div class="mid">{num(sv)}人</div>'
+             f'<div class="lab">法務省の<a href="sokuho.html">半期速報</a>（{ymd_text(sk["公表日"])}公表）。合計だけで、区分ごとの数はありません</div></div>' if skn else '')
+          + '</div>')
+    # 確定した統計と速報の違い（速報が確定した統計より新しいときだけ。同じ時点なら、このページの数はすべて確定した統計なので書かない）
     kinds = (f'<div class="tj-kind"><div><b>確定した統計（{lw}）</b><span>定住者の合計と、4つの区分ごとの数・国籍ごとの数があります。'
              f'このページの区分と国籍の数は、すべてこちらです。</span></div>'
-             f'<div class="q"><b>速報（{when_label(sw)}）</b><span>法務省の半期速報で、定住者の合計の数だけです。区分ごとの数はないので、確定した統計の区分の数とは混ぜません。</span></div></div>')
+             f'<div class="q"><b>速報（{when_label(sw)}）</b><span>法務省の半期速報で、定住者の合計の数だけです。区分ごとの数はないので、確定した統計の区分の数とは混ぜません。</span></div></div>') if skn else ""
+    sk_meta = f'<span>速報：<b>{when_label(sw)}</b>（合計だけ）</span>' if skn else ""
+    sk_line = f"\n{when_label(sw)}の速報では{num(sv)}人です（合計の数だけ）。" if skn else ""
+    now_h = "現在の人数と速報" if skn else "現在の人数"
     ws = sorted(P)
     gid = {k: f"tjp-{i}" for i, (_, k, _, _) in enumerate(TJ_GROUPS)}  # 「それぞれの中身」の行の id（3分でわかるの棒から飛ぶ）
     lines4 = static_lines([{"name": k.translate(TJ_Z2H), "cls": c, "pts": [(when_x(w), P[w][k], when_label(w)) for w in ws]}
@@ -3021,15 +3040,14 @@ def teiju_page(d):
 <p class="lead">「定住者」は、法務大臣が特別な理由を考えて、一定の在留期間を決めて日本に住むことを認める在留資格です。
 日系3世、日系人などの夫や妻、日本人などと結婚した外国人の連れ子、難民と認定された人、日本人と離婚したあとも日本で子を育てる人など、中身はさまざまです。
 このページでは、どんな資格か・いつできたか・どんな人が何人いるか（国の表の「その他」の中身も）を、法務省（出入国在留管理庁）の資料と統計からまとめました。</p>
-<p class="meta"><span>対象：<b>日本全体</b></span><span>集計時点：<b>{lw}</b>（確定した統計）</span><span>速報：<b>{when_label(sw)}</b>（合計だけ）</span></p>
-{jump([("now", "① 現在の人数と速報"), ("what", "② 制度と告示"), ("history", "③ 人数の推移"), ("who", "④ 国の4区分"),
+<p class="meta"><span>対象：<b>日本全体</b></span><span>集計時点：<b>{lw}</b>（確定した統計）</span>{sk_meta}</p>
+{jump([("now", "① " + now_h), ("what", "② 制度と告示"), ("history", "③ 人数の推移"), ("who", "④ 国の4区分"),
        ("other", "⑤ 「その他」の詳しい説明"), ("entry", "⑥ 新しく入国した人"), ("nat", "⑦ 国籍・地域別"), ("events", "⑧ 主な出来事"), ("notes", "⑨ 出典と注意"),
        ("sanpun", "↑ 3分でわかる")], nid="toc")}
-<section class="card" id="now"><h2>現在の人数と速報</h2>
+<section class="card" id="now"><h2>{now_h}</h2>
 {kp}
 {kinds}
-<p>在留資格「定住者」の人は、{lw}に{num(now)}人でした。国の表は定住者を4つの区分に分けていて、いちばん多いのは<b>「その他」の{num(oth)}人（{oth / now * 100:.1f}%）</b>です。
-{when_label(sw)}の速報では{num(sv)}人です（合計の数だけ）。</p>
+<p>在留資格「定住者」の人は、{lw}に{num(now)}人でした。国の表は定住者を4つの区分に分けていて、いちばん多いのは<b>「その他」の{num(oth)}人（{oth / now * 100:.1f}%）</b>です。{sk_line}</p>
 <h3>国の表の区分ごとの移り変わり（{fw}〜{lw}）</h3>
 <p class="note">定住者を区分に分けた数は、{fw}の表から出ています。{fw}からの{yrs}で、定住者全体は{signed(now - P[first_w]["総数"])}人、
 「その他」は{signed(oth - P[first_w]["その他"])}人でした。</p>
@@ -3137,7 +3155,7 @@ def teiju_page(d):
 <details class="kfold"><summary>出典と注意を開く</summary><ul class="note">
 <li>人数：{TK_ORG}（政府統計の総合窓口 e-Stat）。1990〜2005年末は統計書の「定住者」、2006〜2011年末は都道府県・国籍ごとの表、2012年12月末からは在留資格別の表です。
 区分ごとの数は、{fw}からの「国籍・地域別 在留目的別 在留外国人（特定活動・日本人の配偶者等・定住者）」の表です。速報は出入国在留管理庁の報道発表「在留外国人数について」です。</li>
-<li>確定した統計と速報：区分ごとの数・国籍ごとの数は、どれも確定した統計（{lw}まで）です。速報（{when_label(sw)}）は定住者の合計の数だけで、区分ごとの数はありません。このページでは、速報の合計と、確定した統計の区分の数を混ぜていません。</li>
+<li>確定した統計と速報：区分ごとの数・国籍ごとの数は、どれも確定した統計（{lw}まで）です。法務省の半期速報は定住者の合計の数だけで、区分ごとの数はありません。このページでは、速報の合計と、確定した統計の区分の数を混ぜていません。</li>
 <li>新しく来た人の数：{TK_ENTRY_ORG}（e-Stat）の「{TK_ENTRY_TABLE}」（年に1回、1年間の数。{ey0}年から）。見出しに定住者告示の号が書かれている表です。いま住んでいる人の数（在留外国人統計）とは別の統計です。</li>
 <li>国の表の区分の名前は、{fw}の表では「日系３世（告示３・４号）」のように告示の号つき、2024年6月末からは号のない名前です。中身は同じものとして並べています（{fw}の表から、定住者は同じ4つの区分です）。</li>
 <li>難民の認定・補完的保護・人道上の配慮・第三国定住の数：出入国在留管理庁の報道発表「令和〇年における難民認定者数等について」（<a href="nanmin.html">難民の認定と保護の数</a>と同じ表）。どれもその年に認定・受入れをした人の数で、いま定住者として住んでいる人の数ではありません。</li>
@@ -3152,7 +3170,7 @@ def teiju_page(d):
 </ul></details>{up()}</section>
 {related([("visa-index.html", "在留資格から探す", "ほかの在留資格の人数と割合"), ("tokutei.html", "在留資格「特定活動」とは", "中身がさまざまな「特定活動」の対象・できた年・目的ごとの人数"),
           ("nanmin.html", "難民の認定と保護の数", "難民認定の申請・認定、補完的保護、人道配慮、第三国定住の数"),
-          ("sokuho.html", "法務省・半期速報", "確定統計より新しい在留資格別の数"), ("about.html", "このサイトについて", "使っているデータと注意")])}"""
+          ("sokuho.html", "法務省・半期速報", "確定統計より先に出る在留資格別の数"), ("about.html", "このサイトについて", "使っているデータと注意")])}"""
     return page("在留資格「定住者」とは", [("日本全体", "index.html"), ("在留資格から探す", "visa-index.html"), ("定住者とは", None)], body,
                 f"在留資格「定住者」を3分でわかる5つの図と、対象・できた年（1990年）・国の表の区分ごとの人数と「その他」の中身。{lw}は{num(now)}人。",
                 css=("dash.css",), js=("tokutei.js",), active="teiju")
