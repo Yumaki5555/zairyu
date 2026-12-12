@@ -10,6 +10,7 @@
 #                          国籍・地域の州と地域区分（データ/国籍・地域の区分.csv）
 #     japan.json           全国の総数・国籍別（1984年〜）・在留資格別（1992年〜）・人口
 #     japan-x.json         全国の 国籍×在留資格（2006年末〜）
+#     japan-sub.json       全国の 特定技能1号・2号（全国と国籍×号。グラフの画像を作る（xmaker.js）だけが使う）
 #     prefs.json           都道府県の総数・人口
 #     pref-nat.json        都道府県×国籍（1984年〜）
 #     pref-visa.json       都道府県×在留資格（1992年〜）
@@ -90,6 +91,33 @@ def arr(d, periods):
 
 def nonempty(a):
     return any(v for v in a if v)
+
+
+TK_SUBS = {"特定技能１号": "特定技能1号", "特定技能２号": "特定技能2号"}  # 国の表の名前 → サイトの名前
+
+
+def tk_subs(d, P, MP):
+    """全国の特定技能の1号・2号（グラフの画像を作る（xmaker.js）で分けて見る分。ほかの所は特定技能をまとめたまま）。
+    v：在留資格 → [人数]（P の時点）、x：国籍・地域 → 在留資格 → [人数]（MP の時点）。
+    国の表にその号の行がない時点は None（2号は2022年6月末から）。1号＋2号が特定技能の数と合わなければ止める"""
+    t = pd.read_csv(os.path.join(DATA, "全国_国籍_在留資格.csv"))
+    t = t[t["在留資格"].isin(TK_SUBS)].copy()
+    t["在留資格"] = t["在留資格"].map(TK_SUBS)
+    have = t.groupby("在留資格")["時点"].min().to_dict()  # その号の行がある最初の時点
+    x = defaultdict(lambda: defaultdict(dict))
+    for (n, v, w), c in t.groupby(["国籍・地域", "在留資格", "時点"])["人数"].sum().items():
+        x[n][v][w] = int(c)
+    x = {n: {v: dict(x[n][v]) for v in TK_SUBS.values()} for n in x}  # 特定技能の人がいた国籍・地域だけ
+    for (w, n), vs in list(d.nat_visa.items()):
+        tk = vs.get("特定技能")
+        got = sum(x.get(n, {}).get(v, {}).get(w, 0) for v in TK_SUBS.values())
+        if (tk or 0) != got:
+            sys.exit(f"特定技能の1号・2号の合計が特定技能の数と合いません（{w} {n}：{got}人と{tk}人）")
+    def fill(by_w, v, periods):  # その号の行がある時点は、表にない国籍・地域を0人に
+        return [by_w.get(w, 0) if w >= have[v] and w in MP else None for w in periods]
+    tot = {v: {w: sum(x[n][v].get(w, 0) for n in x) for w in MP} for v in TK_SUBS.values()}
+    return {"from": have, "v": {v: fill(tot[v], v, P) for v in TK_SUBS.values()},
+            "x": {n: {v: fill(x[n][v], v, MP) for v in TK_SUBS.values()} for n in sorted(x)}}
 
 
 def sokuho(d, MP):
@@ -386,6 +414,7 @@ def main():
             if nonempty(a):
                 nx[n][v] = a
     size["japan-x.json"] = dump("japan-x.json", nx)
+    size["japan-sub.json"] = dump("japan-sub.json", tk_subs(d, P, MP))
 
     # ---- 都道府県
     size["prefs.json"] = dump("prefs.json", {"t": {p: arr(d.pref_series[p], P) for p in ms.PREFS},

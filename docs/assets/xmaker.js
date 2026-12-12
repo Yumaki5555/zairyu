@@ -18,6 +18,9 @@
   var SP_DIM = { nat: '国籍・地域', visa: '在留資格', area: '都道府県' }, SP_OUT = { '総数': 1, 'その他': 1, '中長期在留者': 1, '未定・不詳': 1 };
   var TOP = 5; // 折れ線の本数（多い順）
   var XTOP = 8, XMAX = 10; // 国籍ごとの主な在留資格：はじめに入れる国籍・地域の数（その地域で多い順）と、入れられる数
+  // 特定技能の1号・2号（全国の数だけ。data/japan-sub.json）。②の在留資格で選べる（①が国籍・地域か国籍×在留資格のとき）ほか、
+  // ①が在留資格か国籍×在留資格のときは「特定技能を1号・2号に分ける」で特定技能を2つに分けて並べる。ダッシュボードは特定技能をまとめたまま
+  var TK = '特定技能', SUBS = ['特定技能1号', '特定技能2号'], SUBD = null;
   var KINDS = [['nat', '国籍・地域', '国籍・地域ごとの人数'], ['visa', '在留資格', '在留資格ごとの人数'],
     ['area', '地域', '都道府県・市区町村ごとの人数（地図）'], ['nx', '国籍×在留資格', '「ベトナム（技能実習）」のような組み合わせ'],
     ['cross', '国籍ごとの主な在留資格', '国籍・地域を選んで、それぞれの多い在留資格3つの割合をくらべる']];
@@ -29,7 +32,7 @@
   };
   var SIZES = [['wide', '横長 16:9'], ['square', '正方形'], ['tall', '縦長 4:5']];
   // xn：国籍ごとの主な在留資格に入れる国籍・地域（null は「その地域で多い順に XTOP」。そのときの名前は auto）
-  var S = { kind: 'nat', pref: '', muni: '', nat: '', visa: '', from: '', to: '', form: '', sort: 'now', size: 'wide', xn: null }, auto = [];
+  var S = { kind: 'nat', pref: '', muni: '', nat: '', visa: '', from: '', to: '', form: '', sort: 'now', size: 'wide', xn: null, tk: false }, auto = [];
   var snapped = ''; // 終了を速報にしたとき、速報より古い開始を動かした（もとの開始。③の説明に一度だけ出す）
   // 増減の棒の並び順（はじめは終了の時点の人数が多い順）。トップページの「10年前からの増減」と同じ4つ
   var SORTS = [['now', ''], ['up', '増加人数順'], ['down', '減少人数順'], ['rate', '増減率順']];
@@ -51,8 +54,66 @@
   }
   function lv() { return S.kind === 'area' ? (S.pref ? 'muni' : 'pref') : areaObj().type; } // どの細かさの表を使うか
   function cross() { return S.kind === 'nx' || S.kind === 'cross' || (S.kind === 'nat' && visas().length) || (S.kind === 'visa' && nats().length) || (nats().length && visas().length); }
+  // ---------- 特定技能の1号・2号（全国だけ）
+  function subOk() { return !!SUBD && lv() === 'japan' && (S.kind === 'nat' || S.kind === 'nx'); } // ②の在留資格で1号・2号を選べるとき
+  function subVisa() { return SUBS.indexOf(S.visa) >= 0 && subOk() ? S.visa : ''; } // ②で選んだ号（なければ ''）
+  function tkOk() { return !!SUBD && lv() === 'japan' && (S.kind === 'visa' || S.kind === 'nx') && !subVisa() && !isSp(S.to); } // 「特定技能を1号・2号に分ける」を出すとき
+  function tkOn() { return S.tk && tkOk(); }
+  function subAt(nl, v, w) { // 全国の、その号の人数（nl：国籍・地域。空なら全体）。号の行がない時点は null
+    var i;
+    if (!nl.length) { i = M.P.indexOf(w); return i < 0 ? null : SUBD.v[v][i]; }
+    i = M.MP.indexOf(w);
+    if (i < 0 || w < SUBD.from[v]) { return null; }
+    return nl.reduce(function (s, n) { var r = SUBD.x[n]; return s + (r && r[v][i] || 0); }, 0);
+  }
+  function copyWith(o, items) { var c = {}; Object.keys(o).forEach(function (k) { c[k] = o[k]; }); c.items = items; return c; }
+  function series(a, nl, vl) { // D.getSeries に、全国の特定技能1号・2号を足したもの
+    var v = vl.filter(function (x) { return SUBS.indexOf(x) >= 0; })[0];
+    if (!v || a.type !== 'japan') { return D.getSeries(a, nl, vl); }
+    return Promise.resolve({ per: M.P, val: M.P.map(function (w) { return subAt(nl, v, w); }), hid: {} });
+  }
+  function breakdown(a, dim, when, filter) { // D.getBreakdown に、全国の特定技能1号・2号を足したもの
+    var v = subVisa();
+    if (dim === 'nat' && v) { // 国籍・地域ごとの、特定技能1号（2号）の人数
+      var i = M.MP.indexOf(when);
+      if (i < 0 || when < SUBD.from[v]) { return Promise.resolve({ items: [], total: null, why: v + 'の数は' + wl(SUBD.from[v]) + 'からです' }); }
+      var items = Object.keys(SUBD.x).map(function (n) { return [n, SUBD.x[n][v][i] || 0]; }).filter(function (x) { return x[1] > 0; })
+        .sort(function (p, q) { return q[1] - p[1]; });
+      return Promise.resolve({ items: items, total: items.reduce(function (s, x) { return s + x[1]; }, 0) });
+    }
+    if (dim !== 'visa' || !tkOn()) { return D.getBreakdown(a, dim, when, filter); }
+    return D.getBreakdown(a, dim, when, filter).then(function (b) { // 特定技能を1号・2号に分ける（合わせると特定技能の数）
+      var out = [];
+      b.items.forEach(function (x) {
+        if (x[0] !== TK) { out.push(x); return; }
+        SUBS.forEach(function (s) { var c = subAt(filter, s, when); if (c) { out.push([s, c]); } });
+      });
+      return copyWith(b, out.sort(function (p, q) { return q[1] - p[1]; }));
+    });
+  }
+  function combos(a, when, nl, vl) { // D.getCombos に、全国の特定技能1号・2号を足したもの
+    var v = subVisa(), i = M.MP.indexOf(when);
+    if (v) { // 国籍・地域×特定技能1号（2号）
+      if (i < 0 || when < SUBD.from[v]) { return Promise.resolve({ items: [], why: v + 'の数は' + wl(SUBD.from[v]) + 'からです' }); }
+      var items = Object.keys(SUBD.x).filter(function (n) { return !nl.length || nl.indexOf(n) >= 0; }).map(function (n) { return [n, v, SUBD.x[n][v][i] || 0]; })
+        .filter(function (x) { return x[2] > 0; }).sort(function (p, q) { return q[2] - p[2]; });
+      return Promise.resolve({ items: items, total: items.reduce(function (s, x) { return s + x[2]; }, 0) });
+    }
+    if (!tkOn()) { return D.getCombos(a, when, nl, vl); }
+    return D.getCombos(a, when, nl, vl).then(function (c) { // 特定技能を1号・2号に分ける
+      if (i < 0) { return c; }
+      var out = [];
+      c.items.forEach(function (x) {
+        if (x[1] !== TK) { out.push(x); return; }
+        SUBS.forEach(function (s) { var r = SUBD.x[x[0]], y = r && r[s][i] || 0; if (y) { out.push([x[0], s, y]); } });
+      });
+      return copyWith(c, out.sort(function (p, q) { return q[2] - p[2]; }));
+    });
+  }
+
   function periods() { // 選んだものの数がある時点
     var l = lv();
+    if (subVisa()) { return M.MP.filter(function (w) { return w >= SUBD.from[subVisa()]; }); } // 特定技能1号は2019年6月末から、2号は2022年6月末から
     if (cross()) { return l === 'japan' ? M.MP : l === 'pref' ? M.pxPeriods : M.mxPeriods; }
     var lo = '';
     if (S.kind === 'nat' || nats().length) { lo = M.oldNatFrom; }
@@ -83,6 +144,7 @@
   function forms() { return FORMS[S.from ? 'span' : 'one'][S.kind]; }
   function clamp() {
     if (S.kind === 'cross') { S.from = ''; } // 国籍ごとの主な在留資格は1時点だけ
+    if (SUBS.indexOf(S.visa) >= 0 && S.kind !== 'visa' && S.kind !== 'cross' && !subOk()) { S.visa = TK; } // 1号・2号は全国の数だけ（地域を選んだ・地図のときは特定技能に）
     var per = periods();
     if (per.concat(spAvail()).indexOf(S.to) < 0) { S.to = per[per.length - 1]; }
     if (S.from && ((isSp(S.to) ? SK.W : per).indexOf(S.from) < 0 || S.from >= S.to)) { S.from = ''; } // 終了が速報なら、開始も速報の時点
@@ -96,14 +158,14 @@
     return { per: s.per.slice(i0, i1 + 1), vals: s.val.slice(i0, i1 + 1).map(function (v, j) { return hid[j] ? null : v; }), hid: hid };
   }
   function lineOf(a, list, from, to) { // list：[{ name, nats, visas }] → 折れ線
-    return Promise.all(list.map(function (it) { return D.getSeries(a, it.nats, it.visas); })).then(function (ss) {
+    return Promise.all(list.map(function (it) { return series(a, it.nats, it.visas); })).then(function (ss) {
       var per = null;
       var series = list.map(function (it, k) { var c = cut(ss[k], from, to); per = c.per; return { name: it.name, vals: c.vals, hid: c.hid, cls: String(k + 1) }; });
       return { per: per, series: series };
     });
   }
   function beforeOf(a, list, from) { // list：[{ nats, visas }] → 開始の時点の数。0人とデータなし（null）を分ける（ダッシュボードの移り変わりと同じ取り出し方）
-    return Promise.all(list.map(function (it) { return D.getSeries(a, it.nats, it.visas); })).then(function (ss) {
+    return Promise.all(list.map(function (it) { return series(a, it.nats, it.visas); })).then(function (ss) {
       return ss.map(function (s) { var i = s.per.indexOf(from); return i < 0 || s.hid[i] ? null : s.val[i]; });
     });
   }
@@ -145,7 +207,7 @@
     }
     if (S.kind === 'nat' || S.kind === 'visa') {
       var dim = S.kind, filter = dim === 'nat' ? v : n, dimName = dim === 'nat' ? '国籍・地域' : '在留資格', sp = isSp(to);
-      return (sp ? Promise.resolve(spBreakdown(to)) : D.getBreakdown(a, dim, to, filter)).then(function (b) {
+      return (sp ? Promise.resolve(spBreakdown(to)) : breakdown(a, dim, to, filter)).then(function (b) {
         if (!b.items.length) { return { why: b.why }; }
         var items = b.items.filter(function (x) { return x[0] !== 'その他'; });
         var total = b.total != null ? b.total : b.items.reduce(function (s, x) { return s + x[1]; }, 0);
@@ -170,7 +232,7 @@
       });
     }
     if (S.kind === 'nx') {
-      return D.getCombos(a, to, n, v).then(function (c) {
+      return combos(a, to, n, v).then(function (c) {
         if (!c.items.length) { return { why: c.why || '該当する統計データがありません' }; }
         var items = c.items.filter(function (x) { return x[0] !== 'その他' && x[1] !== 'その他'; });
         var nm = function (x) { return x[0] + '（' + x[1] + '）'; };
@@ -325,8 +387,19 @@
         S.muni, function (x) { set({ muni: x }); }));
     }
     if (S.kind !== 'nat' && S.kind !== 'cross') { g2.appendChild(selRow('nat', '国籍・地域', natGroups(), S.nat, function (x) { set({ nat: x }); })); }
-    if (S.kind !== 'visa' && S.kind !== 'cross') { g2.appendChild(selRow('visa', '在留資格', [['', [['', 'すべて']]], ['', D.visaList().map(function (x) { return [x, x]; })]], S.visa, function (x) { set({ visa: x }); })); }
+    if (S.kind !== 'visa' && S.kind !== 'cross') {
+      var vo = []; // 全国で、①が国籍・地域か国籍×在留資格のときは、特定技能のすぐ下に1号・2号
+      D.visaList().forEach(function (x) { vo.push([x, x]); if (x === TK && subOk()) { SUBS.forEach(function (s) { vo.push([s, '　' + s]); }); } });
+      g2.appendChild(selRow('visa', '在留資格', [['', [['', 'すべて']]], ['', vo]], S.visa, function (x) { set({ visa: x }); }));
+    }
     f2.appendChild(g2);
+    if (tkOk()) { // 特定技能を1号・2号に分ける（全国の数だけ）
+      var tkCb = el('input'); tkCb.type = 'checkbox'; tkCb.checked = S.tk; tkCb.dataset.k = 'tk';
+      tkCb.addEventListener('change', function () { set({ tk: tkCb.checked }); });
+      var tkLab = el('label', 'dcheck xm-tk'); tkLab.appendChild(tkCb); tkLab.appendChild(document.createTextNode(' 特定技能を1号・2号に分ける'));
+      f2.appendChild(tkLab);
+    }
+    if (subVisa() || tkOk()) { f2.appendChild(el('p', 'xm-help', esc('特定技能の1号・2号は全国の数だけです（1号は' + wl(SUBD.from[SUBS[0]]) + 'から、2号は' + wl(SUBD.from[SUBS[1]]) + 'から）。'))); }
     if (S.kind === 'cross') { f2.appendChild(xnPicker()); }
     var per = periods(), opts = per.map(function (w) { return [w, wl(w)]; }), spM = isSp(S.to), spl = spList();
     var f3 = step(3, 'いつ？'), g3 = el('div', 'xm-sels');
@@ -375,7 +448,7 @@
     if (S.pref) { q.set('pref', S.pref); }
     if (S.kind !== 'area' && S.muni) { q.set('muni', S.muni); }
     if (nats().length) { q.set('nat', nats()[0]); }
-    if (visas().length) { q.set('visa', visas()[0]); }
+    if (visas().length) { q.set('visa', SUBS.indexOf(visas()[0]) >= 0 ? TK : visas()[0]); } // ダッシュボードは特定技能をまとめたまま
     if ((S.kind === 'nat' || S.kind === 'visa') && S.from) { q.set('v', 'trend'); q.set('cmp', S.kind); q.set('from', S.from); q.set('to', S.to); }
     else if (S.kind === 'nat' || S.kind === 'visa') { q.set('v', S.kind); q.set('when', S.to); }
     else if (S.kind === 'area') { q.set('v', 'map'); q.set('when', S.to); }
@@ -474,8 +547,9 @@
     if (started) { return; }
     started = true;
     var spLoad = fetch('data/sokuho.json').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); // 読めなくても、確定統計だけで動かす
-    Promise.all([D.ready(), spLoad]).then(function (r) {
-      M = r[0]; SK = r[1];
+    var subLoad = fetch('data/japan-sub.json').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); // 読めなければ、1号・2号は選べないだけ
+    Promise.all([D.ready(), spLoad, subLoad]).then(function (r) {
+      M = r[0]; SK = r[1]; SUBD = r[2];
       root.querySelector('.xm-body').replaceChildren(grid);
       preset(want || new URLSearchParams(location.search)); want = null; clamp(); render();
     }, function () { root.querySelector('.xm-body').replaceChildren(el('p', 'dnodata', 'データを読み込めませんでした。')); });
