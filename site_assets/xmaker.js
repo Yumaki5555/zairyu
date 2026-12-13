@@ -18,6 +18,7 @@
   var SP_DIM = { nat: '国籍・地域', visa: '在留資格', area: '都道府県' }, SP_OUT = { '総数': 1, 'その他': 1, '中長期在留者': 1, '未定・不詳': 1 };
   var TOP = 5; // 折れ線の本数（多い順）
   var XTOP = 8, XMAX = 10; // 国籍ごとの主な在留資格：はじめに入れる国籍・地域の数（その地域で多い順）と、入れられる数
+  var NMAX = 7; // ①が国籍・地域のとき、くらべる国籍・地域として選べる数（折れ線の色の数）
   // 特定技能の1号・2号（全国の数だけ。data/japan-sub.json）。②の在留資格で選べる（①が国籍・地域か国籍×在留資格のとき）ほか、
   // ①が在留資格か国籍×在留資格のときは「特定技能を1号・2号に分ける」で特定技能を2つに分けて並べる。ダッシュボードは特定技能をまとめたまま
   var TK = '特定技能', SUBS = ['特定技能1号', '特定技能2号'], SUBD = null;
@@ -32,7 +33,8 @@
   };
   var SIZES = [['wide', '横長 16:9'], ['square', '正方形'], ['tall', '縦長 4:5']];
   // xn：国籍ごとの主な在留資格に入れる国籍・地域（null は「その地域で多い順に XTOP」。そのときの名前は auto）
-  var S = { kind: 'nat', pref: '', muni: '', nat: '', visa: '', from: '', to: '', form: '', sort: 'now', size: 'wide', xn: null, tk: false }, auto = [];
+  // np：①が国籍・地域のときに、くらべる国籍・地域（空なら多い順）
+  var S = { kind: 'nat', pref: '', muni: '', nat: '', visa: '', from: '', to: '', form: '', sort: 'now', size: 'wide', xn: null, tk: false, np: [] }, auto = [];
   var snapped = ''; // 終了を速報にしたとき、速報より古い開始を動かした（もとの開始。③の説明に一度だけ出す）
   // 増減の棒の並び順（はじめは終了の時点の人数が多い順）。トップページの「10年前からの増減」と同じ4つ
   var SORTS = [['now', ''], ['up', '増加人数順'], ['down', '減少人数順'], ['rate', '増減率順']];
@@ -141,7 +143,10 @@
     var per = from ? [from, w] : [w];
     return D.prefRegions().map(function (r) { return { key: r.key, name: r.name, s: { per: per, val: per.map(function (x) { return spVal(r.key, x); }), hid: {} } }; });
   }
-  function forms() { return FORMS[S.from ? 'span' : 'one'][S.kind]; }
+  function forms() { // くらべる国籍・地域を選んだときの折れ線は「多い5つ」ではない
+    var f = FORMS[S.from ? 'span' : 'one'][S.kind];
+    return S.kind === 'nat' && S.np.length ? f.map(function (x) { return x[0] === 'line' ? ['line', '折れ線（選んだ国籍・地域）'] : x; }) : f;
+  }
   function clamp() {
     if (S.kind === 'cross') { S.from = ''; } // 国籍ごとの主な在留資格は1時点だけ
     if (SUBS.indexOf(S.visa) >= 0 && S.kind !== 'visa' && S.kind !== 'cross' && !subOk()) { S.visa = TK; } // 1号・2号は全国の数だけ（地域を選んだ・地図のときは特定技能に）
@@ -211,23 +216,34 @@
         if (!b.items.length) { return { why: b.why }; }
         var items = b.items.filter(function (x) { return x[0] !== 'その他'; });
         var total = b.total != null ? b.total : b.items.reduce(function (s, x) { return s + x[1]; }, 0);
-        if (!from && form === 'pie') {
-          return { chart: { kind: 'pie', parts: D.topWithOther(b.items, total, 7), total: total, area: a.name, when: to, dim: dim, items: b.items.slice(0, 10) }, meta: meta, note: b.partial };
+        // くらべる国籍・地域を選んだときは、その国籍・地域だけ（並びは終了の時点の人数が多い順）。数がないものは入れずに、下の説明に書く
+        var picked = dim === 'nat' && S.np.length ? S.np : null, pnote = '';
+        if (picked) {
+          var miss = picked.filter(function (nm) { return !items.some(function (x) { return x[0] === nm; }); });
+          items = items.filter(function (x) { return picked.indexOf(x[0]) >= 0; });
+          if (miss.length) { pnote = miss.join('・') + 'は、' + (sp ? '速報の発表にのっていない' : 'この地域・時点の数がない') + 'ため入れていません。'; }
+          if (!items.length) { return { why: pnote }; }
         }
-        if (!from) {
-          return { chart: { kind: 'rank', rows: items.slice(0, 10).map(function (x) { return [x[0], x[1]]; }), f: D.METRICS.count.f, metric: '人数', when: to, area: a.name, what: a.name + 'の' + dimName, rt: dim },
-            meta: meta, note: b.partial };
+        var bnote = (b.partial ? b.partial + '。' : '') + pnote;
+        if (!from && form === 'pie') {
+          var parts = picked ? D.topWithOther(items, total, items.length) : D.topWithOther(b.items, total, 7);
+          return { chart: { kind: 'pie', parts: parts, total: total, area: a.name, when: to, dim: dim, items: (picked ? items : b.items).slice(0, 10) }, meta: meta, note: bnote };
+        }
+        if (!from) { // 選んだ国籍・地域だけの棒は、その地域の順位ではないので、順位の字と「ランキング」を付けない
+          var pnames = picked && items.slice(0, 3).map(function (x) { return x[0]; }).join('・') + (items.length > 3 ? 'など' : '');
+          return { chart: { kind: 'rank', rows: items.slice(0, 10).map(function (x) { return [x[0], x[1]]; }), f: D.METRICS.count.f, metric: '人数', when: to, area: a.name, what: a.name + 'の' + dimName, rt: dim, noRank: !!picked },
+            meta: meta, note: bnote, autoTitle: picked ? a.name + '｜在留外国人数（' + pnames + '）' : undefined };
         }
         if (form === 'diff') {
           return (sp ? Promise.resolve(items.map(function (x) { return spVal(x[0], from); })) :
             beforeOf(a, items.map(function (x) { return { nats: dim === 'nat' ? [x[0]] : n, visas: dim === 'visa' ? [x[0]] : v }; }), from)).then(function (bs) {
-            return { chart: diffChart(items.map(function (x, i) { return [x[0], x[1], bs[i]]; }), dimName, a.name, from, to), meta: meta, note: b.partial };
+            return { chart: diffChart(items.map(function (x, i) { return [x[0], x[1], bs[i]]; }), dimName, a.name, from, to), meta: meta, note: bnote };
           });
         }
-        var list = items.slice(0, TOP).map(function (x) { return { name: x[0], key: x[0], nats: dim === 'nat' ? [x[0]] : n, visas: dim === 'visa' ? [x[0]] : v }; });
+        var list = items.slice(0, picked ? NMAX : TOP).map(function (x) { return { name: x[0], key: x[0], nats: dim === 'nat' ? [x[0]] : n, visas: dim === 'visa' ? [x[0]] : v }; });
         return (sp ? Promise.resolve(spLine(list, from, to)) : lineOf(a, list, from, to)).then(function (l) {
           return { chart: { kind: 'line', per: l.per, series: l.series, index: false, area: a.name, when: to, from: from, dim: dim }, meta: meta,
-            note: '終了の時点に多い' + TOP + 'つの移り変わりです。' + (b.partial ? b.partial + '。' : '') };
+            note: (picked ? '選んだ国籍・地域の移り変わりです。' : '終了の時点に多い' + TOP + 'つの移り変わりです。') + bnote };
         });
       });
     }
@@ -351,30 +367,41 @@
     D.natList().forEach(function (x) { if (M.natOld[x]) { return; } var r = (M.natRegion[x] || ['その他'])[0]; (by[r] = by[r] || []).push([x, x]); });
     return [['', [['', 'すべて']]]].concat(order.concat(['その他']).filter(function (r) { return by[r]; }).map(function (r) { return [r, by[r]]; }));
   }
-  function xnPicker() { // 国籍ごとの主な在留資格：入れる国籍・地域（押すと外れる）と、足す欄
-    var list = xnList(), box = el('div', 'xm-xn');
-    box.appendChild(el('span', 'dlab', '入れる国籍・地域（' + XMAX + 'まで。押すと外れます）'));
-    var g = el('div', 'xm-pick xm-chips'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', '入れる国籍・地域');
-    list.forEach(function (n) {
-      var b = el('button', null, '<b>' + esc(n) + '</b><span aria-hidden="true">×</span>'); b.type = 'button'; b.dataset.k = 'xn:' + n;
-      b.setAttribute('aria-label', n + 'を外す');
-      b.addEventListener('click', function () { set({ xn: list.filter(function (x) { return x !== n; }) }); });
-      g.appendChild(b);
-    });
-    box.appendChild(g);
-    var rest = natGroups().slice(1).map(function (gr) { return [gr[0], gr[1].filter(function (o) { return list.indexOf(o[0]) < 0; })]; }).filter(function (gr) { return gr[1].length; });
-    var full = list.length >= XMAX;
-    var add = selRow('xadd', full ? '国籍・地域を足す（' + XMAX + 'まで。先に外してください）' : '国籍・地域を足す', [['', [['', '選んでください']]]].concat(rest), '', function (x) {
-      if (x && list.length < XMAX) { set({ xn: list.concat([x]) }); }
+  // 国籍・地域を選ぶ欄：入れた国籍・地域（押すと外れる）と、足す欄。o：{ k（data-k の頭）, list, max, label, aria, onSet, reset：[ボタンの字, 押したとき] or null }
+  function natPicker(o) {
+    var list = o.list, box = el('div', 'xm-xn'), full = list.length >= o.max;
+    box.appendChild(el('span', 'dlab', esc(o.label)));
+    if (list.length) {
+      var g = el('div', 'xm-pick xm-chips'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', o.aria);
+      list.forEach(function (n) {
+        var b = el('button', null, '<b>' + esc(n) + '</b><span aria-hidden="true">×</span>'); b.type = 'button'; b.dataset.k = o.k + ':' + n;
+        b.setAttribute('aria-label', n + 'を外す');
+        b.addEventListener('click', function () { o.onSet(list.filter(function (x) { return x !== n; })); });
+        g.appendChild(b);
+      });
+      box.appendChild(g);
+    }
+    var rest = natGroups().slice(1).map(function (gr) { return [gr[0], gr[1].filter(function (x) { return list.indexOf(x[0]) < 0; })]; }).filter(function (gr) { return gr[1].length; });
+    var add = selRow(o.k + 'add', full ? '国籍・地域を足す（' + o.max + 'まで。先に外してください）' : '国籍・地域を足す', [['', [['', '選んでください']]]].concat(rest), '', function (x) {
+      if (x && list.length < o.max) { o.onSet(list.concat([x])); }
     });
     add.querySelector('select').disabled = full;
     box.appendChild(add);
-    if (S.xn) {
-      var r = el('button', 'dbtn dbtn-sub xm-reset', 'この地域で多い順の' + XTOP + 'つに戻す'); r.type = 'button'; r.dataset.k = 'xreset';
-      r.addEventListener('click', function () { set({ xn: null }); });
+    if (o.reset) {
+      var r = el('button', 'dbtn dbtn-sub xm-reset', esc(o.reset[0])); r.type = 'button'; r.dataset.k = o.k + 'reset';
+      r.addEventListener('click', o.reset[1]);
       box.appendChild(r);
     }
     return box;
+  }
+  function xnPicker() { // 国籍ごとの主な在留資格：入れる国籍・地域
+    return natPicker({ k: 'xn', list: xnList(), max: XMAX, label: '入れる国籍・地域（' + XMAX + 'まで。押すと外れます）', aria: '入れる国籍・地域',
+      onSet: function (l) { set({ xn: l }); }, reset: S.xn ? ['この地域で多い順の' + XTOP + 'つに戻す', function () { set({ xn: null }); }] : null });
+  }
+  function npPicker() { // ①が国籍・地域のとき：くらべる国籍・地域（えらばなければ多い順）
+    return natPicker({ k: 'np', list: S.np, max: NMAX,
+      label: S.np.length ? 'くらべる国籍・地域（' + NMAX + 'まで。押すと外れます）' : 'くらべる国籍・地域（えらばなければ、多い順に入ります）', aria: 'くらべる国籍・地域',
+      onSet: function (l) { set({ np: l }); }, reset: S.np.length ? ['えらぶのをやめる（多い順に戻す）', function () { set({ np: [] }); }] : null });
   }
   function controls() {
     var f1 = step(1, '何のグラフ？');
@@ -401,6 +428,7 @@
     }
     if (subVisa() || tkOk()) { f2.appendChild(el('p', 'xm-help', esc('特定技能の1号・2号は全国の数だけです（1号は' + wl(SUBD.from[SUBS[0]]) + 'から、2号は' + wl(SUBD.from[SUBS[1]]) + 'から）。'))); }
     if (S.kind === 'cross') { f2.appendChild(xnPicker()); }
+    if (S.kind === 'nat') { f2.appendChild(npPicker()); }
     var per = periods(), opts = per.map(function (w) { return [w, wl(w)]; }), spM = isSp(S.to), spl = spList();
     var f3 = step(3, 'いつ？'), g3 = el('div', 'xm-sels');
     if (spl.length) { // 最新の速報へのボタン（見つけやすいように③のいちばん上。速報で作っているときは、確定した統計に戻すボタン）
